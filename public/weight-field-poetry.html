@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weight Field: Poetry</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: #d9d9d6; color: #222;
+         display: flex; height: 100vh; overflow: hidden; }
+
+  #controls { width: 300px; flex: none; padding: 16px; overflow-y: auto; background: #f4f4f1;
+              border-right: 1px solid #bbb; }
+  #controls h1 { font-size: 15px; margin: 0 0 8px; }
+  fieldset { border: 0; border-top: 1px solid #ccc; margin: 14px 0 0; padding: 12px 0 0; }
+  legend { font-weight: 600; padding: 0; margin-bottom: 4px; font-size: 11px;
+           text-transform: uppercase; letter-spacing: .06em; color: #555; }
+  label { display: block; margin: 8px 0 2px; }
+  label .val { float: right; color: #555; font-variant-numeric: tabular-nums; }
+  select, textarea { width: 100%; font: inherit; padding: 4px; }
+  input[type=range] { width: 100%; }
+  textarea { height: 150px; resize: vertical; font-size: 12px; }
+  button { font: inherit; padding: 6px 10px; cursor: pointer; }
+  #status { font-size: 12px; color: #555; margin-top: 8px; min-height: 1.4em; }
+
+  #stage { flex: 1; overflow: auto; position: relative; }
+  #scaler { position: relative; margin: 20px auto; }
+  #page { position: absolute; left: 0; top: 0; width: 816px; height: 1056px;
+          background: #fff; transform-origin: 0 0; box-shadow: 0 2px 12px rgba(0,0,0,.25);
+          overflow: hidden; }
+  /* One-inch margins: the text area is the page minus 96 px on each side. */
+  #text { position: absolute; left: 96px; top: 96px; width: 624px; height: 864px;
+          overflow: hidden; color: #000; }
+  .line { display: block; }
+  #measure { position: absolute; left: -10000px; top: 0; white-space: pre; visibility: hidden; }
+
+  @page { size: letter; margin: 0; }
+  @media print {
+    body { display: block; height: auto; overflow: visible; background: #fff; }
+    #controls, #measure { display: none; }
+    #stage { overflow: visible; }
+    #scaler { width: 816px !important; height: 1056px !important; margin: 0; }
+    #page { transform: none !important; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <h1>Weight Field: Poetry</h1>
+  <label>Text (one poem line per line)
+    <textarea id="src">In the beginning was the Word, and the Word was with God, and the Word was God.
+The same was in the beginning with God.
+All things were made by him; and without him was not any thing made that was made.
+In him was life; and the life was the light of men.
+And the light shineth in darkness; and the darkness comprehended it not.
+
+There was a man sent from God, whose name was John.
+The same came for a witness, to bear witness of the Light, that all men through him might believe.
+He was not that Light, but was sent to bear witness of that Light.
+That was the true Light, which lighteth every man that cometh into the world.</textarea>
+  </label>
+
+  <fieldset>
+    <legend>Type</legend>
+    <label>Font <select id="font"></select></label>
+    <label>Size (pt) <span class="val" id="v-size"></span>
+      <input type="range" id="size" min="6" max="48" step="0.5" value="14"></label>
+    <label>Leading (pt) <span class="val" id="v-lead"></span>
+      <input type="range" id="lead" min="6" max="60" step="0.5" value="15"></label>
+    <label>Tracking (em) <span class="val" id="v-track"></span>
+      <input type="range" id="track" min="-0.1" max="0.4" step="0.005" value="0"></label>
+    <label>Alignment
+      <select id="align">
+        <option value="right">Right</option>
+        <option value="justify">Justify</option>
+        <option value="left">Left</option>
+        <option value="center">Center</option>
+      </select></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Weight gradient</legend>
+    <label>From <select id="start"></select></label>
+    <label>To <select id="end"></select></label>
+    <label>Lightest weight <span class="val" id="v-wmin"></span>
+      <input type="range" id="wmin" min="0" max="1000" step="10" value="100"></label>
+    <label>Heaviest weight <span class="val" id="v-wmax"></span>
+      <input type="range" id="wmax" min="0" max="1000" step="10" value="900"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Spacing</legend>
+    <label>Reference weight <span class="val" id="v-ref"></span>
+      <input type="range" id="ref" min="100" max="900" step="10" value="400"></label>
+    <label><input type="checkbox" id="comp" checked> Hold advance width at reference weight</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Image weight map</legend>
+    <label>Image <input type="file" id="img" accept="image/*"></label>
+    <label>Influence <span class="val" id="v-infl"></span>
+      <input type="range" id="infl" min="0" max="1" step="0.01" value="0"></label>
+    <label><input type="checkbox" id="inv"> Invert (black light, white heavy)</label>
+    <label><button id="clearimg" type="button">Remove image</button></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Output</legend>
+    <button id="print" type="button">Print / Save as PDF</button>
+    <div id="status"></div>
+  </fieldset>
+</div>
+
+<div id="stage">
+  <div id="scaler">
+    <div id="page"><div id="text"></div></div>
+  </div>
+</div>
+<div id="measure"></div>
+
+<script>
+const PAGE_W = 816, PAGE_H = 1056;   // letter at 96 CSS px per inch
+
+const FONTS = [
+  { name: 'Inter',               min: 100, max: 900 },
+  { name: 'Roboto Flex',         min: 100, max: 1000 },
+  { name: 'Work Sans',           min: 100, max: 900 },
+  { name: 'Manrope',             min: 200, max: 800 },
+  { name: 'Recursive',           min: 300, max: 1000 },
+  { name: 'Source Serif 4',      min: 200, max: 900 },
+  { name: 'Literata',            min: 200, max: 900 },
+  { name: 'Fraunces',            min: 100, max: 900 },
+  { name: 'Bricolage Grotesque', min: 200, max: 800 },
+  { name: 'Newsreader',          min: 200, max: 800 },
+];
+
+// Anchor positions on the page, as fractions of width (u) and height (v).
+const ANCHORS = {
+  tl: [0, 0],   t: [0.5, 0],  tr: [1, 0],
+  l:  [0, 0.5],               r:  [1, 0.5],
+  bl: [0, 1],   b: [0.5, 1],  br: [1, 1],
+};
+const ANCHOR_LABELS = {
+  tl: 'Top left', t: 'Top edge', tr: 'Top right',
+  l: 'Left edge', r: 'Right edge',
+  bl: 'Bottom left', b: 'Bottom edge', br: 'Bottom right',
+};
+
+const $ = id => document.getElementById(id);
+const els = {
+  src: $('src'), font: $('font'), size: $('size'), lead: $('lead'), track: $('track'),
+  align: $('align'), start: $('start'), end: $('end'), wmin: $('wmin'), wmax: $('wmax'),
+  ref: $('ref'), comp: $('comp'), img: $('img'), infl: $('infl'), inv: $('inv'),
+  clearimg: $('clearimg'), print: $('print'), status: $('status'),
+  text: $('text'), page: $('page'), scaler: $('scaler'), stage: $('stage'), measure: $('measure'),
+};
+
+let imageMap = null;
+const loadedFonts = new Set();
+const measureCache = new Map();
+let layoutToken = 0;
+let timer = null;
+
+// ---------- setup ----------
+
+for (const f of FONTS) els.font.add(new Option(f.name, f.name));
+for (const [k, label] of Object.entries(ANCHOR_LABELS)) {
+  els.start.add(new Option(label, k));
+  els.end.add(new Option(label, k));
+}
+els.start.value = 'tl';
+els.end.value = 'br';
+
+// ---------- fonts ----------
+
+async function loadFont(name) {
+  if (loadedFonts.has(name)) return;
+  const f = FONTS.find(x => x.name === name);
+  const family = name.replace(/ /g, '+');
+  const url = `https://fonts.googleapis.com/css2?family=${family}:wght@${f.min}..${f.max}&display=swap`;
+  await new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = url;
+    link.onload = resolve;
+    link.onerror = reject;
+    document.head.appendChild(link);
+  });
+  await document.fonts.load(`400 16px "${name}"`);
+  loadedFonts.add(name);
+}
+
+// ---------- config ----------
+
+function readConfig() {
+  return {
+    font: els.font.value,
+    fr: FONTS.find(x => x.name === els.font.value),
+    size: +els.size.value,
+    lead: +els.lead.value,
+    track: +els.track.value,
+    align: els.align.value,
+    start: els.start.value,
+    end: els.end.value,
+    wmin: +els.wmin.value,
+    wmax: +els.wmax.value,
+    ref: +els.ref.value,
+    comp: els.comp.checked,
+    infl: +els.infl.value,
+    inv: els.inv.checked,
+  };
+}
+
+function updateLabels() {
+  $('v-size').textContent = els.size.value + ' pt';
+  $('v-lead').textContent = els.lead.value + ' pt';
+  $('v-track').textContent = (+els.track.value).toFixed(3) + ' em';
+  $('v-wmin').textContent = els.wmin.value;
+  $('v-wmax').textContent = els.wmax.value;
+  $('v-ref').textContent = els.ref.value;
+  $('v-infl').textContent = Math.round(+els.infl.value * 100) + '%';
+}
+
+// ---------- image sampling ----------
+
+function buildSampler(im) {
+  const W = 300, H = Math.round(300 * PAGE_H / PAGE_W);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const cx = c.getContext('2d');
+  cx.fillStyle = '#fff';
+  cx.fillRect(0, 0, W, H);
+  const sc = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+  const dw = im.naturalWidth * sc, dh = im.naturalHeight * sc;
+  cx.drawImage(im, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  const d = cx.getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < lum.length; i++, j += 4) {
+    lum[i] = (0.2126 * d[j] + 0.7152 * d[j + 1] + 0.0722 * d[j + 2]) / 255;
+  }
+  return { W, H, lum };
+}
+
+// Darkness 0..1 (1 = heavy) from the image at page position (u, v).
+function sampleDarkness(u, v, inv) {
+  const m = imageMap;
+  const x = Math.min(m.W - 1, Math.max(0, Math.floor(u * m.W)));
+  const y = Math.min(m.H - 1, Math.max(0, Math.floor(v * m.H)));
+  const L = m.lum[y * m.W + x];
+  return inv ? L : 1 - L;
+}
+
+// ---------- weights ----------
+
+function gradientT(u, v, cfg) {
+  const [sx, sy] = ANCHORS[cfg.start];
+  const [ex, ey] = ANCHORS[cfg.end];
+  const dx = ex - sx, dy = ey - sy;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return 0.5;
+  const t = ((u - sx) * dx + (v - sy) * dy) / len2;
+  return Math.min(1, Math.max(0, t));
+}
+
+function weightAt(u, v, cfg) {
+  const t = gradientT(u, v, cfg);
+  let w = cfg.wmin + t * (cfg.wmax - cfg.wmin);
+  if (imageMap && cfg.infl > 0) {
+    const d = sampleDarkness(u, v, cfg.inv);
+    const iw = cfg.wmin + d * (cfg.wmax - cfg.wmin);
+    w = (1 - cfg.infl) * w + cfg.infl * iw;
+  }
+  // The font's own axis limits win: a weight of 0 renders at the font's lightest weight.
+  w = Math.min(cfg.fr.max, Math.max(cfg.fr.min, w));
+  return Math.round(w);
+}
+
+// ---------- spacing compensation ----------
+
+function measureAdvances(pairs, cfg) {
+  const key = (ch, w) => `${cfg.font}|${cfg.size}|${ch}|${w}`;
+  const missing = new Map();
+  for (const p of pairs) {
+    const k = key(p.ch, p.w);
+    if (!measureCache.has(k) && !missing.has(k)) missing.set(k, p);
+  }
+  if (missing.size) {
+    if (measureCache.size > 50000) measureCache.clear();
+    els.measure.style.fontFamily = `"${cfg.font}", sans-serif`;
+    els.measure.style.fontSize = cfg.size + 'pt';
+    const spans = [];
+    for (const [k, p] of missing) {
+      const sp = document.createElement('span');
+      sp.textContent = p.ch;
+      sp.style.fontVariationSettings = `'wght' ${p.w}`;
+      sp.style.fontWeight = p.w;
+      els.measure.appendChild(sp);
+      spans.push([k, sp]);
+    }
+    for (const [k, sp] of spans) measureCache.set(k, sp.getBoundingClientRect().width);
+    els.measure.textContent = '';
+  }
+  return pairs.map(p => measureCache.get(key(p.ch, p.w)));
+}
+
+// ---------- layout ----------
+
+// Each line of the text box becomes its own block, so line breaks are kept.
+// Blank lines become empty blocks, which gives stanza gaps.
+function buildGlyphs() {
+  els.text.innerHTML = '';
+  const lines = els.src.value.replace(/\r/g, '').split('\n');
+  const frag = document.createDocumentFragment();
+  const glyphs = [];
+  for (const raw of lines) {
+    const div = document.createElement('div');
+    div.className = 'line';
+    const line = raw.replace(/[ \t]+/g, ' ').trim();
+    if (line === '') {
+      div.textContent = '\u00A0';
+    } else {
+      for (const ch of Array.from(line)) {
+        if (ch === ' ') {
+          div.appendChild(document.createTextNode(' '));
+          continue;
+        }
+        const sp = document.createElement('span');
+        sp.textContent = ch;
+        div.appendChild(sp);
+        glyphs.push({ el: sp, ch });
+      }
+    }
+    frag.appendChild(div);
+  }
+  els.text.appendChild(frag);
+  return { glyphs, lineCount: lines.length };
+}
+
+function applyTextStyle(cfg) {
+  els.text.style.fontFamily = `"${cfg.font}", sans-serif`;
+  els.text.style.fontSize = cfg.size + 'pt';
+  els.text.style.lineHeight = cfg.lead + 'pt';
+  els.text.style.textAlign = cfg.align;
+  // Poetry: each line is its own unit, so only the wrapped part of a long line justifies.
+  els.text.style.textAlignLast = 'auto';
+}
+
+async function layout() {
+  const token = ++layoutToken;
+  updateLabels();
+  const cfg = readConfig();
+  try {
+    await loadFont(cfg.font);
+  } catch (e) {
+    els.status.textContent = 'Could not load this font from Google Fonts. Check your connection.';
+    return;
+  }
+  if (token !== layoutToken) return;
+
+  applyTextStyle(cfg);
+  const { glyphs, lineCount } = buildGlyphs();
+  if (glyphs.length === 0) { els.status.textContent = ''; return; }
+
+  const trackPx = cfg.track * cfg.size * 96 / 72;
+
+  const applyAll = ws => {
+    let corr = null;
+    if (cfg.comp) {
+      const refAdv = measureAdvances(glyphs.map(g => ({ ch: g.ch, w: cfg.ref })), cfg);
+      const curAdv = measureAdvances(glyphs.map((g, i) => ({ ch: g.ch, w: ws[i] })), cfg);
+      corr = refAdv.map((r, i) => r - curAdv[i]);
+    }
+    glyphs.forEach((g, i) => {
+      g.el.style.fontVariationSettings = `'wght' ${ws[i]}`;
+      g.el.style.fontWeight = ws[i];
+      g.el.style.letterSpacing = (trackPx + (corr ? corr[i] : 0)).toFixed(3) + 'px';
+    });
+  };
+
+  const pr = els.page.getBoundingClientRect();
+  let ws = glyphs.map(() => Math.round((cfg.wmin + cfg.wmax) / 2));
+
+  // Weights depend on position, and position depends on weight. Iterate to settle.
+  for (let pass = 0; pass < 3; pass++) {
+    applyAll(ws);
+    ws = glyphs.map(g => {
+      const r = g.el.getBoundingClientRect();
+      const u = (r.left + r.width / 2 - pr.left) / pr.width;
+      const v = (r.top + r.height / 2 - pr.top) / pr.height;
+      return weightAt(u, v, cfg);
+    });
+  }
+  applyAll(ws);
+
+  const tb = els.text.getBoundingClientRect();
+  const hidden = glyphs.filter(g => g.el.getBoundingClientRect().bottom > tb.bottom + 1).length;
+  const note = hidden ? `  ${hidden} characters fall below the page.` : '';
+  els.status.textContent = `${glyphs.length} characters, ${lineCount} lines.${note}`;
+}
+
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(layout, 60);
+}
+
+// ---------- page scaling ----------
+
+function fit() {
+  const avail = els.stage.clientWidth - 40;
+  const sc = Math.min(1, avail / PAGE_W, (els.stage.clientHeight - 40) / PAGE_H);
+  els.scaler.style.width = PAGE_W * sc + 'px';
+  els.scaler.style.height = PAGE_H * sc + 'px';
+  els.page.style.transform = `scale(${sc})`;
+}
+
+// ---------- events ----------
+
+const controlIds = ['src', 'font', 'size', 'lead', 'track', 'align', 'start', 'end',
+                    'wmin', 'wmax', 'ref', 'comp', 'infl', 'inv'];
+for (const id of controlIds) {
+  $(id).addEventListener('input', schedule);
+  $(id).addEventListener('change', schedule);
+}
+
+els.img.addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  im.onload = () => {
+    imageMap = buildSampler(im);
+    URL.revokeObjectURL(url);
+    if (+els.infl.value === 0) els.infl.value = 1;
+    schedule();
+  };
+  im.src = url;
+});
+
+els.clearimg.addEventListener('click', () => {
+  imageMap = null;
+  els.img.value = '';
+  els.infl.value = 0;
+  schedule();
+});
+
+els.print.addEventListener('click', () => window.print());
+window.addEventListener('resize', fit);
+
+fit();
+layout();
+</script>
+</body>
+</html>
